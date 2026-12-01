@@ -27,6 +27,7 @@ $BinDir       = Join-Path $MaDir 'bin'
 $Script       = Join-Path $BinDir 'spotify_accounts_helper.py'
 $RunKey       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName      = 'SpotifyMultiAccountHelper'
+$TaskName     = 'SpotifyMultiAccountHelper'
 $HealthUrl    = 'http://127.0.0.1:48655/health'
 $HelperSource = Join-Path $ProjectDir 'helper\spotify_accounts_helper.py'
 $Extension    = Join-Path $ProjectDir 'extension\accountSwitcher.js'
@@ -67,6 +68,48 @@ function Stop-Helper {
     return $true
 }
 
+function Unregister-HelperTask {
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+        return $true
+    }
+    return $false
+}
+
+function Register-HelperTask {
+    # A logon task plus a 5-minute repetition: if the helper ever dies, the next
+    # tick starts it again. While a helper is running, the task instance counts
+    # as "running" (IgnoreNew) and any extra start would exit at once on the
+    # busy port, so this cannot spawn a second real instance.
+    $user = '{0}\{1}' -f $env:USERDOMAIN, $env:USERNAME
+    try {
+        $action = New-ScheduledTaskAction -Execute $pythonw -Argument ('"{0}"' -f $Script)
+        $atLogOn = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $watchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).Date `
+            -RepetitionInterval (New-TimeSpan -Minutes 5) `
+            -RepetitionDuration (New-TimeSpan -Days 3650)
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogOn, $watchdog) `
+            -Settings $settings -Principal $principal -Force -ErrorAction Stop | Out-Null
+        return $true
+    } catch {
+        Write-Warning ('could not register the logon task: ' + $_.Exception.Message)
+        return $false
+    }
+}
+
+function Start-Helper {
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Start-ScheduledTask -TaskName $TaskName
+        Start-Sleep -Milliseconds 300
+    } else {
+        Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $Script) -WindowStyle Hidden
+    }
+}
+
 function Test-Helper {
     for ($i = 0; $i -lt 20; $i++) {
         try {
@@ -93,18 +136,23 @@ Copy-Item -LiteralPath $HelperSource -Destination $Script -Force
 Write-Host "    installed to $BinDir"
 
 if ($NoAutostart) {
+    if (Unregister-HelperTask) { Write-Host '    logon task removed' }
     if (Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue) {
         Remove-ItemProperty -Path $RunKey -Name $RunName
     }
     Write-Host '    autostart at login disabled (-NoAutostart)'
+} elseif (Register-HelperTask) {
+    if (Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue) {
+        Remove-ItemProperty -Path $RunKey -Name $RunName   # older installs used a Run key
+    }
+    Write-Host '    starts at login (scheduled task, restarted by Windows if it dies)'
 } else {
     if (-not (Test-Path -LiteralPath $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
-    $command = '"{0}" "{1}"' -f $pythonw, $Script
-    Set-ItemProperty -Path $RunKey -Name $RunName -Value $command
-    Write-Host '    starts automatically at login'
+    Set-ItemProperty -Path $RunKey -Name $RunName -Value ('"{0}" "{1}"' -f $pythonw, $Script)
+    Write-Host '    starts at login (Run key, no supervision)'
 }
 
-Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $Script) -WindowStyle Hidden
+Start-Helper
 if (Test-Helper) {
     Write-Host '    helper answers on 127.0.0.1:48655 (resident, exits with Windows)'
 } else {

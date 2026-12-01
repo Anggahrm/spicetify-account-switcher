@@ -52,8 +52,10 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Apply
 `-Apply` runs `spicetify apply` (Spotify restarts once). The installer
 
 - copies the helper to `%APPDATA%\spotify-multiaccount\bin` and starts it,
-- registers it in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` so it is available after a
-  reboot (`-NoAutostart` skips that),
+- registers the scheduled task `SpotifyMultiAccountHelper`: it starts the helper at login and re-checks
+  every 5 minutes, so a helper that died is back within 5 minutes without any action (`-NoAutostart`
+  skips the task; a starting helper exits at once while another one is running, so the check never
+  spawns a second instance),
 - copies the extension to Spicetify's `Extensions` folder and adds it to `config-xpui.ini`.
 
 Notes for Windows:
@@ -63,6 +65,8 @@ Notes for Windows:
 - Window position/size are not carried over on Windows, because Spotify does not keep
   `app.window.position.*` in its `prefs` there.
 - Removing an account sends its folders to the **Recycle Bin**.
+- If the switcher says the helper is not running, the scheduled task brings it back within 5 minutes;
+  `powershell -ExecutionPolicy Bypass -File .\install.ps1 -HelperOnly` starts it immediately.
 
 ### macOS
 

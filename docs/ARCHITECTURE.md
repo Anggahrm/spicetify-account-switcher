@@ -88,8 +88,8 @@ Ablauf eines Wechsels (Start des Ziels -> warten auf `/register` -> alte Instanz
 
 | Thema | macOS | Windows |
 |---|---|---|
-| Start des Helpers | launchd-Socket-Aktivierung, Exit nach 60 s Leerlauf | dauerhaft im Hintergrund (`pythonw.exe`), Start durch `install.ps1` und den `Run`-Schlüssel; Leerlauf-Exit aus (`SPOTIFY_HELPER_IDLE=0`) |
-| Doppelstart | launchd startet nur einmal | zweite Instanz scheitert am belegten Port und beendet sich (kein `SO_REUSEADDR`) |
+| Start des Helpers | launchd-Socket-Aktivierung, Exit nach 60 s Leerlauf | dauerhaft im Hintergrund (`pythonw.exe`) als Aufgabe `SpotifyMultiAccountHelper` im Task Scheduler: Trigger bei Anmeldung + Wiederholung alle 5 min (Watchdog), Principal interaktiv/limited; Leerlauf-Exit aus (`SPOTIFY_HELPER_IDLE=0`) |
+| Doppelstart | launchd startet nur einmal | zweite Instanz scheitert am belegten Port und beendet sich (kein `SO_REUSEADDR`); solange der Helper läuft, gilt die Aufgabe als laufend (`IgnoreNew`), der Watchdog startet nichts zusätzlich |
 | Datenordner | `~/Library/Application Support/Spotify[-<id>]` | `%APPDATA%\Spotify[-<id>]` |
 | Cache | `~/Library/Caches/com.spotify.client[-<id>]` | `%LOCALAPPDATA%\Spotify[-<id>]` |
 | Daten des Helpers | `~/Library/Application Support/spotify-multiaccount` | `%APPDATA%\spotify-multiaccount` |

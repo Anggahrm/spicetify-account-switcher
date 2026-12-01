@@ -23,8 +23,14 @@ $BinDir  = Join-Path $MaDir 'bin'
 $Script  = Join-Path $BinDir 'spotify_accounts_helper.py'
 $RunKey  = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'SpotifyMultiAccountHelper'
+$TaskName = 'SpotifyMultiAccountHelper'
 
 Write-Host '==> Helper'
+if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host '    logon task removed'
+}
 $procs = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -and $_.CommandLine -like "*$Script*" }
 foreach ($proc in $procs) {

@@ -29,6 +29,7 @@ $BinDir   = Join-Path $MaDir 'bin'
 $Script   = Join-Path $BinDir 'spotify_accounts_helper.py'
 $RunKey   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName  = 'SpotifyMultiAccountHelper'
+$TaskName = 'SpotifyMultiAccountHelper'
 $HealthUrl = 'http://127.0.0.1:48655/health'
 
 function Get-HelperProcesses {
@@ -36,6 +37,35 @@ function Get-HelperProcesses {
         Where-Object { $_.CommandLine -and $_.CommandLine -like "*$Script*" }
 }
 
+function Unregister-HelperTask {
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+        return $true
+    }
+    return $false
+}
+
+function Register-HelperTask {
+    # Logon task plus a 5-minute repetition: if the helper dies, the next tick
+    # starts it again (a running helper makes extra starts exit on the busy port).
+    $user = '{0}\{1}' -f $env:USERDOMAIN, $env:USERNAME
+    try {
+        $action = New-ScheduledTaskAction -Execute $pythonw -Argument ('"{0}"' -f $Script)
+        $atLogOn = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $watchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).Date `
+            -RepetitionInterval (New-TimeSpan -Minutes 5) `
+            -RepetitionDuration (New-TimeSpan -Days 3650)
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($atLogOn, $watchdog) `
+            -Settings $settings -Principal $principal -Force -ErrorAction Stop | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
 function Stop-Helper {
     foreach ($proc in Get-HelperProcesses) {
         Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
@@ -44,6 +74,7 @@ function Stop-Helper {
 
 if ($Uninstall) {
     Stop-Helper
+    Unregister-HelperTask | Out-Null
     if (Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue) {
         Remove-ItemProperty -Path $RunKey -Name $RunName
     }
@@ -87,14 +118,22 @@ try {
     Copy-Item -LiteralPath $downloaded -Destination $Script -Force
 
     if ($NoAutostart) {
+        Unregister-HelperTask | Out-Null
         if (Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue) {
             Remove-ItemProperty -Path $RunKey -Name $RunName
         }
+        Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $Script) -WindowStyle Hidden
+    } elseif (Register-HelperTask) {
+        if (Get-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue) {
+            Remove-ItemProperty -Path $RunKey -Name $RunName
+        }
+        Start-ScheduledTask -TaskName $TaskName
+        Start-Sleep -Milliseconds 300
     } else {
         if (-not (Test-Path -LiteralPath $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
         Set-ItemProperty -Path $RunKey -Name $RunName -Value ('"{0}" "{1}"' -f $pythonw, $Script)
+        Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $Script) -WindowStyle Hidden
     }
-    Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $Script) -WindowStyle Hidden
 
     for ($i = 0; $i -lt 20; $i++) {
         try {
