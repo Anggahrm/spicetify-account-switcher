@@ -3,11 +3,11 @@
 One-line installer for the helper of the Spicetify Account Switcher (Windows).
 For users who installed the extension from the Spicetify Marketplace:
 
-  powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.ps1 | iex"
+  powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main/install-helper.ps1 | iex"
 
 Remove it again:
 
-  $s = irm https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.ps1
+  $s = irm https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main/install-helper.ps1
   & ([scriptblock]::Create($s)) -Uninstall
 
 It installs only the helper (a small Python script, standard library only) and
@@ -23,7 +23,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$BaseUrl  = 'https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main'
+$BaseUrl  = 'https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main'
 $MaDir    = Join-Path $env:APPDATA 'spotify-multiaccount'
 $BinDir   = Join-Path $MaDir 'bin'
 $Script   = Join-Path $BinDir 'spotify_accounts_helper.py'

@@ -26,7 +26,7 @@
   const IS_WINDOWS = typeof window.__MSW_FORCE_WINDOWS__ === "boolean"
     ? window.__MSW_FORCE_WINDOWS__
     : isWindowsClient();
-  const RAW = "https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main";
+  const RAW = "https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main";
   const HELPER_INSTALL_CMD = IS_WINDOWS
     ? 'powershell -ExecutionPolicy Bypass -Command "irm ' + RAW + '/install-helper.ps1 | iex"'
     : "curl -fsSL " + RAW + "/install-helper.sh | bash";
@@ -456,7 +456,7 @@
         copy.textContent = ok ? "Copied ✓" : "Please select the command and copy it";
       });
       const link = document.createElement("a");
-      link.href = "https://github.com/JustNotesa/spicetify-account-switcher#installation";
+      link.href = "https://github.com/Anggahrm/spicetify-account-switcher#installation";
       link.target = "_blank";
       link.rel = "noopener";
       link.textContent = HELPER_INSTALL_DOC;

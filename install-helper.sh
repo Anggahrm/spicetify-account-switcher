@@ -2,18 +2,18 @@
 # One-line installer for the helper of the Spicetify Account Switcher (macOS).
 # For users who installed the extension from the Spicetify Marketplace:
 #
-#   curl -fsSL https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main/install-helper.sh | bash
 #
 # Remove again:
 #
-#   curl -fsSL https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.sh | bash -s -- --uninstall
+#   curl -fsSL https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main/install-helper.sh | bash -s -- --uninstall
 #
 # It installs only the helper (a small Python script, standard library only) and a LaunchAgent
 # that lets macOS start it on demand (socket activation on 127.0.0.1:48655). Nothing runs in
 # the background until you use the switcher, and it exits again after 60 s idle.
 set -euo pipefail
 
-BASE_URL="https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main"
+BASE_URL="https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main"
 LABEL="com.spotify-multiaccount.switcher"
 MA_DIR="$HOME/Library/Application Support/spotify-multiaccount"
 BIN_DIR="$MA_DIR/bin"
