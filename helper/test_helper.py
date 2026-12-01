@@ -522,8 +522,8 @@ class SwitchTests(Base):
 class AddTests(Base):
     EXPECTED_URL = (
         "https://accounts.spotify.com/logout?continue="
-        "https%3A%2F%2Faccounts.spotify.com%2Fde%2Flogin%3Fallow_password%3D1%26continue%3D"
-        "https%253A%252F%252Faccounts.spotify.com%252Fde%252Fstatus")
+        "https%3A%2F%2Faccounts.spotify.com%2Fen%2Flogin%3Fallow_password%3D1%26continue%3D"
+        "https%253A%252F%252Faccounts.spotify.com%252Fen%252Fstatus")
 
     def test_login_url_double_encoded(self):
         url = sah.build_login_url()
@@ -534,7 +534,7 @@ class AddTests(Base):
         inner = parse_qs(outer.query)["continue"][0]
         inner_q = parse_qs(urlsplit(inner).query)
         self.assertEqual(inner_q["allow_password"], ["1"])
-        self.assertEqual(inner_q["continue"], ["https://accounts.spotify.com/de/status"])
+        self.assertEqual(inner_q["continue"], ["https://accounts.spotify.com/en/status"])
 
     def test_add_flow(self):
         self.run_default(100)

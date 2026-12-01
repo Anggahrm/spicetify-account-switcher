@@ -84,8 +84,8 @@ TERM_TIMEOUT = 8.0          # SIGTERM -> SIGKILL
 POLL_INTERVAL = 1.0
 BROWSER_DELAY = 2.0
 
-LOGIN_STATUS_URL = "https://accounts.spotify.com/de/status"
-LOGIN_PAGE_URL = "https://accounts.spotify.com/de/login?allow_password=1&continue="
+LOGIN_STATUS_URL = "https://accounts.spotify.com/en/status"
+LOGIN_PAGE_URL = "https://accounts.spotify.com/en/login?allow_password=1&continue="
 LOGOUT_URL = "https://accounts.spotify.com/logout?continue="
 
 PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")

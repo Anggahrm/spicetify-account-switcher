@@ -14,8 +14,8 @@ const svgAvatar = (bg, letter) =>
 const LOGIN_URL =
   "https://accounts.spotify.com/logout?continue=" +
   encodeURIComponent(
-    "https://accounts.spotify.com/de/login?allow_password=1&continue=" +
-      encodeURIComponent("https://accounts.spotify.com/de/status")
+    "https://accounts.spotify.com/en/login?allow_password=1&continue=" +
+      encodeURIComponent("https://accounts.spotify.com/en/status")
   );
 
 function initialState() {

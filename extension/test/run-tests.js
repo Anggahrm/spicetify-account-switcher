@@ -59,7 +59,7 @@ async function main() {
   const btnSel = ".main-actionButtons .msw-toggle";
   const row = (profile) => `[data-profile="${profile}"]`;
   const P_MAX = "default", P_ERIKA = "a20261101090000", P_FAM = "a20261102100000", P_ALT = "a20261103110000", P_NEW = "a20261104120000";
-  const LOGIN_HINT = "Neues Spotify-Fenster öffnet sich – melde dich dort an (Passwort-Anmeldung im Browser).";
+  const LOGIN_HINT = "A new Spotify window is opening – sign in there (password login in your browser).";
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   try {
@@ -98,7 +98,7 @@ async function main() {
         names: items.map((i) => i.querySelector(".msw-name").textContent),
         checked: items.filter((i) => i.getAttribute("aria-checked") === "true").map((i) => i.dataset.profile),
         checkIcons: m.querySelectorAll(".msw-current .msw-check svg").length,
-        lastIsAdd: items[items.length - 1].classList.contains("msw-add") && items[items.length - 1].textContent.includes("Konto hinzufügen"),
+        lastIsAdd: items[items.length - 1].classList.contains("msw-add") && items[items.length - 1].textContent.includes("Add account"),
         dividerBeforeAdd: items[items.length - 1].previousElementSibling?.classList.contains("msw-divider"),
         initials: [...m.querySelectorAll(".msw-avatar")].map((a) => a.querySelector("img") ? "img" : a.textContent),
         removeButtons: [...m.querySelectorAll(".msw-remove")].map((b) => b.closest("li").querySelector("[data-profile]").dataset.profile),
@@ -110,7 +110,7 @@ async function main() {
       };
     });
     check("Liste: aktuelles Konto zuerst, alle Konten", JSON.stringify(info.names) ===
-      JSON.stringify(["Max Mustermann", "Altes Konto", "Erika Musterfrau", "Familie", "Neues Profil", "Konto hinzufügen"]), info.names);
+      JSON.stringify(["Max Mustermann", "Altes Konto", "Erika Musterfrau", "Familie", "New profile", "Add account"]), info.names);
     check("Nur aktuelles Konto markiert (aria-checked + Haken)", JSON.stringify(info.checked) === JSON.stringify([P_MAX]) && info.checkIcons === 1, info);
     check("„Konto hinzufügen“ ist letztes Element, davor Trenner", info.lastIsAdd && info.dividerBeforeAdd, info);
     check("Initiale bei fehlendem Bild ('F')", info.initials.includes("F"), info.initials);
@@ -118,12 +118,12 @@ async function main() {
     const initials2 = await page.evaluate(() => [...document.querySelectorAll(".msw-avatar")].map((a) => (a.querySelector("img") ? "img" : a.textContent)));
     check("Kaputtes Bild → Initiale ('A')", initials2.includes("A"), initials2);
     check("Entfernen-× nur bei nicht-aktuellen Profilen (nie beim Standardprofil)", !info.removeButtons.includes(P_MAX) && info.removeButtons.length === 4, info.removeButtons);
-    check("„Nicht angemeldet“ bei loggedIn:false", info.subs[P_NEW] === "Nicht angemeldet" &&
-      Object.values(info.subs).filter((t) => t.includes("Nicht angemeldet")).length === 1, info.subs);
-    check("Kein „Anmeldung fehlt“ mehr", !Object.values(info.subs).some((t) => t.includes("Anmeldung fehlt")), info.subs);
-    check("Sub-Zeilen: Nutzername, aktuelles mit „· aktiv“", info.subs[P_MAX] === "maxmuster · aktiv" && info.subs[P_ERIKA] === "erika_m", info.subs);
-    check("aria-label nennt „nicht angemeldet“ bzw. „aktuelles Konto“", /nicht angemeldet/.test(info.labels[P_NEW]) &&
-      /aktuelles Konto/.test(info.labels[P_MAX]), info.labels);
+    check("„Nicht angemeldet“ bei loggedIn:false", info.subs[P_NEW] === "Not signed in" &&
+      Object.values(info.subs).filter((t) => t.includes("Not signed in")).length === 1, info.subs);
+    check("Kein „Anmeldung fehlt“ mehr", !Object.values(info.subs).some((t) => t.includes("Login missing")), info.subs);
+    check("Sub-Zeilen: Nutzername, aktuelles mit „· aktiv“", info.subs[P_MAX] === "maxmuster · active" && info.subs[P_ERIKA] === "erika_m", info.subs);
+    check("aria-label nennt „nicht angemeldet“ bzw. „aktuelles Konto“", /not signed in/.test(info.labels[P_NEW]) &&
+      /current account/.test(info.labels[P_MAX]), info.labels);
     check("aria-expanded=true, Fokus im Menü", info.expanded === "true" && info.focused === P_MAX, info);
     check("Menü unter dem Button, rechtsbündig im Fenster", info.rect.top >= info.btn.bottom && info.rect.right <= 1100, info);
 
@@ -140,7 +140,7 @@ async function main() {
     const f1 = await page.evaluate(() => document.activeElement.dataset.profile || document.activeElement.className);
     await page.keyboard.press("End");
     const f2 = await page.evaluate(() => document.activeElement.textContent.trim());
-    check("Pfeiltasten/End navigieren im Menü", f1 === P_ALT && f2 === "Konto hinzufügen", { f1, f2 });
+    check("Pfeiltasten/End navigieren im Menü", f1 === P_ALT && f2 === "Add account", { f1, f2 });
     await page.keyboard.press("Escape");
     const esc = await page.evaluate(() => ({ hidden: document.querySelector(".msw-menu").hidden, focusBtn: document.activeElement.classList.contains("msw-toggle") }));
     check("Escape schließt, Fokus zurück auf Button", esc.hidden && esc.focusBtn, esc);
@@ -163,7 +163,7 @@ async function main() {
     let notes = await page.evaluate(() => window.__notifications);
     check("Klick auf anderes Konto → POST /switch {profile}", sw && JSON.stringify(sw.body) === JSON.stringify({ profile: P_ERIKA }) &&
       sw.contentType === "application/json", sw);
-    check("202 → Benachrichtigung „Wechsle zu „…“ …“ (ohne „neu gestartet“)", notes.at(-1).text === "Wechsle zu „Erika Musterfrau“ …" &&
+    check("202 → Benachrichtigung „Wechsle zu „…“ …“ (ohne „neu gestartet“)", notes.at(-1).text === "Switching to Erika Musterfrau …" &&
       !notes.at(-1).isError, notes);
     check("Menü nach Wechsel geschlossen", await page.evaluate(() => document.querySelector(".msw-menu").hidden));
 
@@ -174,7 +174,7 @@ async function main() {
     await page.waitForFunction(() => window.__notifications.length > 1);
     notes = await page.evaluate(() => window.__notifications);
     check("„Nicht angemeldet“ anklickbar → POST /switch {profile}", posts("/switch").at(-1).body.profile === P_NEW);
-    check("…Benachrichtigung mit Anmelde-Hinweis", notes.at(-1).text.startsWith("Wechsle zu „Neues Profil“ …") &&
+    check("…Benachrichtigung mit Anmelde-Hinweis", notes.at(-1).text.startsWith("Switching to New profile …") &&
       notes.at(-1).text.includes(LOGIN_HINT) && !notes.at(-1).isError, notes.at(-1));
     check("…Menü geschlossen", await page.evaluate(() => document.querySelector(".msw-menu").hidden));
 
@@ -187,7 +187,7 @@ async function main() {
     await page.waitForFunction(() => window.__notifications.length > 2);
     fake.state.profiles[P_ALT] = altBackup;
     notes = await page.evaluate(() => window.__notifications);
-    check("404 bei /switch → Fehlermeldung", notes.at(-1).isError && notes.at(-1).text.includes("nicht gefunden"), notes.at(-1));
+    check("404 bei /switch → Fehlermeldung", notes.at(-1).isError && notes.at(-1).text.includes("No profile found"), notes.at(-1));
 
     // Aktuelles Konto anklicken → kein /switch
     const nSwitch = posts("/switch").length;
@@ -218,7 +218,7 @@ async function main() {
     notes = await page.evaluate(() => window.__notifications);
     check("„Konto hinzufügen“ → POST /add {}", add && JSON.stringify(add.body) === "{}", add);
     check("202 → Benachrichtigung „Neues Spotify-Fenster öffnet sich – melde dich dort an …“", notes.at(-1).text === LOGIN_HINT && !notes.at(-1).isError, notes.at(-1));
-    check("Kein Text „neu gestartet“ mehr", !notes.some((n) => n.text.includes("neu gestartet")), notes);
+    check("Kein Text „neu gestartet“ mehr", !notes.some((n) => n.text.includes("restarted")), notes);
 
     // Doppelte Injektion
     await page.addScriptTag({ url: "/accountSwitcher.js" });
@@ -239,8 +239,8 @@ async function main() {
       return { hint: m.querySelector(".msw-hint").textContent, list: !!m.querySelector(".msw-list"),
                addDisabled: add.getAttribute("aria-disabled"), addLast: m.lastElementChild === add };
     });
-    check("Hinweis „Hilfsdienst läuft nicht – install.sh ausführen“", un.hint.includes("Hilfsdienst läuft nicht") && un.hint.includes("install.sh"), un);
-    check("Hinweis zeigt Ein-Zeilen-Befehl install-helper.sh + Kopierknopf", un.hint.includes("install-helper.sh | bash") && un.hint.includes("Befehl kopieren"), un);
+    check("Hinweis „Hilfsdienst läuft nicht – install.sh ausführen“", un.hint.includes("Helper is not running") && un.hint.includes("Setup guide"), un);
+    check("Hinweis zeigt Ein-Zeilen-Befehl install-helper.sh + Kopierknopf", un.hint.includes("install-helper.") && un.hint.includes("Copy command"), un);
     check("Keine Kontoliste, „Konto hinzufügen“ deaktiviert + letzter Eintrag", !un.list && un.addDisabled === "true" && un.addLast, un);
     const before = await page.evaluate(() => window.__notifications.length);
     await page.click(".msw-add", { force: true });

@@ -59,7 +59,7 @@ Origin → 403, ohne Origin erlaubt, Preflight beantworten, Host-Header nur 127.
 Nur ein Wechsel/Hinzufügen gleichzeitig → sonst 409. Fehler: `{"ok":false,"error":"…"}`.
 
 `loginUrl`: `https://accounts.spotify.com/logout?continue=` + `quote(INNER, safe='')`,
-`INNER = "https://accounts.spotify.com/de/login?allow_password=1&continue=" + quote("https://accounts.spotify.com/de/status", safe='')`.
+`INNER = "https://accounts.spotify.com/en/login?allow_password=1&continue=" + quote("https://accounts.spotify.com/en/status", safe='')`.
 
 ## Umsetzungsdetails Helper (Ergänzungen, ändern die API-Form nicht)
 - LaunchAgent-Label `com.spotify-multiaccount.switcher` (v1-Label `com.spotify-multiaccount.helper` wird von

@@ -1,8 +1,8 @@
 // NAME: Account Switcher
 // AUTHOR: spotify-multiaccount
-// DESCRIPTION: Kontowechsel-Menü in der oberen Leiste. Der eigentliche Wechsel läuft über den
-//              lokalen Hilfsdienst auf http://127.0.0.1:48655 (Schnittstelle v2, siehe docs/ARCHITECTURE.md):
-//              ein Spotify-Profil je Konto, Wechsel = neues Fenster öffnet sich, altes schließt sich.
+// DESCRIPTION: Account switcher menu in the top bar. The actual switch runs through the local
+//              helper on http://127.0.0.1:48655 (API v2, see docs/ARCHITECTURE.md): one Spotify
+//              profile per account - switching opens a new window and closes the old one.
 // VERSION: 2.0.0
 
 (function mswAccountSwitcher() {
@@ -22,21 +22,25 @@
     } catch (_) {}
     return false;
   }
-  const IS_WINDOWS = isWindowsClient();
+  // Tests may pin the platform (window.__MSW_FORCE_WINDOWS__), like __MSW_HELPER_URL__.
+  const IS_WINDOWS = typeof window.__MSW_FORCE_WINDOWS__ === "boolean"
+    ? window.__MSW_FORCE_WINDOWS__
+    : isWindowsClient();
   const RAW = "https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main";
   const HELPER_INSTALL_CMD = IS_WINDOWS
     ? 'powershell -ExecutionPolicy Bypass -Command "irm ' + RAW + '/install-helper.ps1 | iex"'
     : "curl -fsSL " + RAW + "/install-helper.sh | bash";
   const HELPER_INSTALL_WHERE = IS_WINDOWS
-    ? "PowerShell öffnen (Startmenü → PowerShell), Befehl einfügen, Enter drücken:"
-    : "Terminal öffnen (Programme › Dienstprogramme), Befehl einfügen, Enter drücken:";
+    ? "Open PowerShell (Start menu → PowerShell), paste the command and press Enter:"
+    : "Open Terminal (Applications › Utilities), paste the command and press Return:";
   const HELPER_INSTALL_SCRIPT = IS_WINDOWS ? "install.ps1" : "install.sh";
-  const HELPER_INSTALL_DOC = "Anleitung (" + HELPER_INSTALL_SCRIPT + ")";
+  const HELPER_INSTALL_DOC = "Setup guide (" + HELPER_INSTALL_SCRIPT + ")";
   const HELPER = String(window.__MSW_HELPER_URL__ || "http://127.0.0.1:48655").replace(/\/+$/, "");
   // Unter macOS ist der Hilfsdienst socket-aktiviert: Nach ~60 s Leerlauf beendet er sich, die nächste
   // Anfrage startet Python neu. Darum großzügiges Timeout, solange seit einer Weile keine Antwort kam,
-  // danach kürzer. Unter Windows läuft er dauerhaft (kein Start auf Zuruf), kurze Timeouts genügen.
-  const TIMEOUT_COLD_MS = IS_WINDOWS ? 3000 : 5000;
+  // danach kürzer. Unter Windows läuft der Hilfsdienst dauerhaft und antwortet sofort; die großzügigen
+  // Timeouts schaden dort nicht, weil nur ein toter/fehlender Dienst sie ausreizt.
+  const TIMEOUT_COLD_MS = 5000;
   const TIMEOUT_WARM_MS = 3000;
   const WARM_WINDOW_MS = 45000;
   const REGISTER_RETRIES = 5;
@@ -156,7 +160,7 @@
         }
       }
     } catch (e) {
-      console.warn("[AccountSwitcher] UserAPI.getUser fehlgeschlagen", e);
+      console.warn("[AccountSwitcher] UserAPI.getUser failed", e);
     }
     // 2) Web-API über CosmosAsync
     try {
@@ -172,7 +176,7 @@
         }
       }
     } catch (e) {
-      console.warn("[AccountSwitcher] /v1/me fehlgeschlagen", e);
+      console.warn("[AccountSwitcher] /v1/me failed", e);
     }
     return me;
   }
@@ -203,7 +207,7 @@
       if (!r.unreachable) break;
       if (i < REGISTER_RETRIES - 1) await sleep(REGISTER_RETRY_DELAY_MS);
     }
-    if (!r.ok) console.info("[AccountSwitcher] Registrierung nicht möglich", r.status || r.error || "");
+    if (!r.ok) console.info("[AccountSwitcher] registration not possible", r.status || r.error || "");
     return r;
   }
 
@@ -293,7 +297,7 @@
 
   function ensureMenu() {
     if (menu) return menu;
-    menu = el("div", "menu", { role: "menu", id: "msw-menu", "aria-label": "Konto wechseln" });
+    menu = el("div", "menu", { role: "menu", id: "msw-menu", "aria-label": "Switch account" });
     menu.hidden = true;
     menu.addEventListener("keydown", onMenuKeydown);
     document.body.appendChild(menu);
@@ -370,7 +374,7 @@
     ensureMenu();
     const token = ++openToken;
     menu.replaceChildren(el("div", "loading", { role: "none" }));
-    menu.firstChild.textContent = "Konten werden geladen …";
+    menu.firstChild.textContent = "Loading accounts …";
     menu.hidden = false;
     setExpanded(true);
     positionMenu();
@@ -418,7 +422,7 @@
   function render(res) {
     menu.replaceChildren();
     const header = el("div", "header", { role: "presentation" });
-    header.textContent = "Konto wechseln";
+    header.textContent = "Switch account";
     menu.appendChild(header);
 
     const reachable = !res.unreachable;
@@ -428,13 +432,13 @@
     if (!reachable) {
       const hint = el("div", "hint", { role: "note" });
       const strong = document.createElement("strong");
-      strong.textContent = "Hilfsdienst läuft nicht – einmalige Einrichtung";
+      strong.textContent = "Helper is not running – one-time setup";
       const txt = document.createElement("span");
       txt.textContent = HELPER_INSTALL_WHERE;
       const code = el("code", "cmd");
       code.textContent = HELPER_INSTALL_CMD;
       const copy = el("button", "copy", { type: "button", "data-msw-focus": "", role: "menuitem", tabindex: "-1" });
-      copy.textContent = "Befehl kopieren";
+      copy.textContent = "Copy command";
       copy.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         let ok = false;
@@ -449,7 +453,7 @@
             ok = document.execCommand("copy");
           } catch (_) {}
         }
-        copy.textContent = ok ? "Kopiert ✓" : "Bitte Befehl markieren und kopieren";
+        copy.textContent = ok ? "Copied ✓" : "Please select the command and copy it";
       });
       const link = document.createElement("a");
       link.href = "https://github.com/JustNotesa/spicetify-account-switcher#installation";
@@ -460,11 +464,11 @@
       menu.appendChild(hint);
     } else if (!res.ok) {
       const hint = el("div", "hint", { role: "note" });
-      hint.textContent = "Konten konnten nicht geladen werden" + (data.error ? ": " + data.error : ".");
+      hint.textContent = "Could not load accounts" + (data.error ? ": " + data.error : ".");
       menu.appendChild(hint);
     } else if (!accounts.length) {
       const hint = el("div", "hint", { role: "note" });
-      hint.textContent = "Noch keine Konten gespeichert.";
+      hint.textContent = "No accounts saved yet.";
       menu.appendChild(hint);
     } else {
       const ul = el("ul", "list", { role: "none" });
@@ -484,12 +488,12 @@
     ic.innerHTML = ICON_PLUS;
     const t = el("span", "texts");
     const n = el("span", "name");
-    n.textContent = "Konto hinzufügen";
+    n.textContent = "Add account";
     t.appendChild(n);
     add.append(ic, t);
     if (!reachable) {
       add.setAttribute("aria-disabled", "true");
-      add.title = "Hilfsdienst läuft nicht";
+      add.title = "Helper is not running";
     }
     add.addEventListener("click", () => {
       if (add.getAttribute("aria-disabled") === "true") return;
@@ -499,7 +503,7 @@
   }
 
   function accountName(acc) {
-    return acc.displayName || acc.username || "Neues Profil";
+    return acc.displayName || acc.username || "New profile";
   }
 
   function accountRow(acc, anyCurrent) {
@@ -527,10 +531,10 @@
     nm.textContent = name;
     const sub = el("span", "sub");
     if (!loggedIn) {
-      sub.textContent = "Nicht angemeldet";
+      sub.textContent = "Not signed in";
       sub.classList.add(P + "nologin");
     } else {
-      sub.textContent = (acc.username || acc.profile) + (isCurrent ? " · aktiv" : "");
+      sub.textContent = (acc.username || acc.profile) + (isCurrent ? " · active" : "");
     }
     texts.append(nm, sub);
     btn.append(avatarNode(acc), texts);
@@ -543,8 +547,8 @@
       "aria-label",
       name +
         (acc.username && acc.username !== name ? " (" + acc.username + ")" : "") +
-        (isCurrent ? ", aktuelles Konto" : "") +
-        (!loggedIn ? ", nicht angemeldet" : "")
+        (isCurrent ? ", current account" : "") +
+        (!loggedIn ? ", not signed in" : "")
     );
     btn.addEventListener("click", () => {
       if (isCurrent) closeMenu(true);
@@ -555,8 +559,8 @@
     if (removable) {
       const rm = el("button", "remove", {
         type: "button",
-        "aria-label": name + " entfernen",
-        title: "Entfernen",
+        "aria-label": "Remove " + name,
+        title: "Remove",
         "data-msw-focus": "",
       });
       rm.innerHTML = ICON_X;
@@ -571,13 +575,13 @@
 
   function showRemoveConfirm(li, acc) {
     const name = accountName(acc);
-    const box = el("div", "confirm", { role: "group", "aria-label": name + " entfernen?" });
+    const box = el("div", "confirm", { role: "group", "aria-label": "Remove " + name + "?" });
     const txt = el("span", "confirm-text");
-    txt.textContent = "„" + name + "“ entfernen?";
+    txt.textContent = "Remove " + name + "?";
     const yes = el("button", "pill danger", { type: "button", "data-msw-focus": "", "data-msw-action": "confirm-remove" });
-    yes.textContent = "Entfernen";
+    yes.textContent = "Remove";
     const no = el("button", "pill", { type: "button", "data-msw-focus": "", "data-msw-action": "cancel-remove" });
-    no.textContent = "Abbrechen";
+    no.textContent = "Cancel";
     box.append(txt, no, yes);
     const old = Array.from(li.childNodes);
     li.replaceChildren(box);
@@ -591,13 +595,13 @@
       yes.disabled = no.disabled = true;
       const res = await helper("POST", "/remove", { profile: acc.profile });
       if (res.ok) {
-        notify("„" + name + "“ wurde entfernt.");
+        notify(name + " was removed.");
         const next = li.nextElementSibling || li.previousElementSibling;
         li.remove();
         const target = (next && next.querySelector("[data-msw-focus]")) || focusables()[0];
         if (target) target.focus();
       } else {
-        notify(errorText(res, "Entfernen fehlgeschlagen"), true);
+        notify(errorText(res, "Remove failed"), true);
         li.replaceChildren(...old);
       }
     });
@@ -605,14 +609,14 @@
   }
 
   function errorText(res, prefix) {
-    if (res.unreachable) return ("Hilfsdienst nicht erreichbar – " + HELPER_INSTALL_SCRIPT + " ausführen.");
+    if (res.unreachable) return ("Helper is not reachable – run " + HELPER_INSTALL_SCRIPT + ".");
     const msg = res.data && res.data.error;
     return prefix + (msg ? ": " + msg : " (HTTP " + res.status + ")");
   }
 
   let busy = false;
 
-  const LOGIN_HINT = "Neues Spotify-Fenster öffnet sich – melde dich dort an (Passwort-Anmeldung im Browser).";
+  const LOGIN_HINT = "A new Spotify window is opening – sign in there (password login in your browser).";
 
   async function doSwitch(acc) {
     if (busy) return;
@@ -623,17 +627,17 @@
       // per /register bereit meldet.
       const res = await helper("POST", "/switch", { profile: acc.profile });
       if (res.ok && res.data && res.data.switching === false) {
-        notify("„" + name + "“ ist bereits aktiv.");
+        notify(name + " is already active.");
         closeMenu(true);
       } else if (res.ok) {
         closeMenu(false);
-        notify(acc.loggedIn === false ? "Wechsle zu „" + name + "“ … " + LOGIN_HINT : "Wechsle zu „" + name + "“ …");
+        notify(acc.loggedIn === false ? "Switching to " + name + " … " + LOGIN_HINT : "Switching to " + name + " …");
       } else if (res.status === 404) {
-        notify("Profil für „" + name + "“ nicht gefunden. Menü neu öffnen und erneut versuchen.", true);
+        notify("No profile found for " + name + ". Reopen the menu and try again.", true);
       } else if (res.status === 409) {
-        notify("Ein Kontowechsel läuft bereits.", true);
+        notify("A switch is already in progress.", true);
       } else {
-        notify(errorText(res, "Wechsel fehlgeschlagen"), true);
+        notify(errorText(res, "Switch failed"), true);
       }
     } finally {
       busy = false;
@@ -649,9 +653,9 @@
         closeMenu(false);
         notify(LOGIN_HINT);
       } else if (res.status === 409) {
-        notify("Ein Kontowechsel läuft bereits.", true);
+        notify("A switch is already in progress.", true);
       } else {
-        notify(errorText(res, "Konto hinzufügen fehlgeschlagen"), true);
+        notify(errorText(res, "Adding the account failed"), true);
       }
     } finally {
       busy = false;
@@ -680,14 +684,14 @@
       if (!(window.Spicetify && Spicetify.Topbar && typeof Spicetify.Topbar.Button === "function")) return null;
       // (label, icon, onClick, disabled, isRight) – isRight → vor den rechten Aktionsknöpfen (.main-actionButtons),
       // also direkt links neben Freundesaktivität/Profilbild.
-      const b = new Spicetify.Topbar.Button("Konto wechseln", ICON_PEOPLE, (self) => onToggleClick(self.button), false, true);
+      const b = new Spicetify.Topbar.Button("Switch account", ICON_PEOPLE, (self) => onToggleClick(self.button), false, true);
       if (b && b.button) {
         decorateAnchor(b.button);
         if (b.element) b.element.classList.add(P + "topbar");
       }
       return b;
     } catch (e) {
-      console.warn("[AccountSwitcher] Topbar.Button fehlgeschlagen", e);
+      console.warn("[AccountSwitcher] Topbar.Button failed", e);
       return null;
     }
   }
@@ -714,7 +718,7 @@
     const spot = findFallbackSpot();
     if (!spot) return;
     if (!fallbackBtn) {
-      fallbackBtn = el("button", "fallback-btn", { type: "button", "aria-label": "Konto wechseln", title: "Konto wechseln" });
+      fallbackBtn = el("button", "fallback-btn", { type: "button", "aria-label": "Switch account", title: "Switch account" });
       fallbackBtn.innerHTML = ICON_PEOPLE;
       decorateAnchor(fallbackBtn);
       fallbackBtn.addEventListener("click", () => onToggleClick(fallbackBtn));
@@ -746,7 +750,7 @@
 
     // Sofort (parallel zum Button-Aufbau) beim Hilfsdienst melden: Das ist das Bereit-Signal, auf das ein
     // laufender Wechsel wartet, bevor er das alte Fenster schließt.
-    registerOnStartup().catch((e) => console.warn("[AccountSwitcher] Registrierung fehlgeschlagen", e));
+    registerOnStartup().catch((e) => console.warn("[AccountSwitcher] registration failed", e));
 
     // Topbar-API bis zu 10 s abwarten, sonst DOM-Fallback
     await waitFor(() => Spicetify.Topbar && Spicetify.Topbar.Button, { timeout: 10000 });
@@ -758,7 +762,7 @@
       ? await waitFor(() => topbarButton.element && topbarButton.element.isConnected, { interval: 250, timeout: 8000 })
       : false;
     if (!attached) {
-      console.info("[AccountSwitcher] Topbar-Button nicht eingehängt – nutze DOM-Fallback");
+      console.info("[AccountSwitcher] topbar button not mounted – using the DOM fallback");
       startFallbackObserver();
     }
   }
