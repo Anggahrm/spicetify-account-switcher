@@ -125,7 +125,7 @@ class FakeSystem:
             self.calls.append(("kill", pid, sig))
             if pid not in self.procs:
                 raise ProcessLookupError(pid)
-            if sig == signal.SIGKILL or not self.ignore_term:
+            if sig == sah.SIG_FORCE or not self.ignore_term:
                 del self.procs[pid]
 
     def browser(self, url):
@@ -164,8 +164,8 @@ class Base(unittest.TestCase):
         write(os.path.join(self.appsupport, "Spotify-default", "prefs"), b"a=1\n")
         write(os.path.join(self.appsupport, "Spotify-x.y", "prefs"), b"a=1\n")
         os.makedirs(os.path.join(self.appsupport, "Spotify-noprefs"))
-        write(os.path.join(self.caches, "com.spotify.client", "data"), b"cache")
-        write(os.path.join(self.caches, "com.spotify.client-second", "data"), b"cache2")
+        write(os.path.join(self.caches, self.cache_name("default"), "data"), b"cache")
+        write(os.path.join(self.caches, self.cache_name("second"), "data"), b"cache2")
 
         self._old_env = {k: os.environ.get(k) for k in ENV_KEYS}
         for k in ENV_KEYS:
@@ -248,6 +248,11 @@ class Base(unittest.TestCase):
     def run_default(self, pid=100):
         self.fake.procs[pid] = "default"
 
+    def cache_name(self, profile):
+        """Directory name of a profile cache in this test tree."""
+        base = "Spotify" if sah.WINDOWS else "com.spotify.client"
+        return base if profile == "default" else base + "-" + profile
+
     def mode(self, path):
         return stat.S_IMODE(os.stat(path).st_mode)
 
@@ -323,8 +328,9 @@ class RegisterTests(Base):
         status, payload, _ = self.request("POST", "/register", {"username": "alice"})
         self.assertEqual((status, payload), (200, {"ok": True, "profile": "default"}))
         path = os.path.join(self.ma_dir, "profiles.json")
-        self.assertEqual(self.mode(path), 0o600)
-        self.assertEqual(self.mode(self.ma_dir), 0o700)
+        if not sah.WINDOWS:  # Windows has no POSIX modes
+            self.assertEqual(self.mode(path), 0o600)
+            self.assertEqual(self.mode(self.ma_dir), 0o700)
         with open(path) as fh:
             data = json.load(fh)["profiles"]
         self.assertEqual(data["second"]["username"], "bob")
@@ -403,7 +409,8 @@ class SwitchTests(Base):
                          b'autologin.username="bob"\n'
                          b'core.clock_delta=0\n'
                          b'ui.hide_hpto=true')
-        self.assertEqual(self.mode(self.prefs("second")), 0o644)
+        if not sah.WINDOWS:  # Windows has no POSIX modes
+            self.assertEqual(self.mode(self.prefs("second")), 0o644)
         self.assertEqual(read(self.prefs("default")), DEFAULT_PREFS)
         time.sleep(0.2)
         self.assertEqual(self.fake.kills(), [], "old instance must stay until /register")
@@ -452,7 +459,7 @@ class SwitchTests(Base):
         self.wait_idle()
         self.assertGreaterEqual(time.monotonic() - t0, 0.25)
         self.assertEqual(self.fake.kills(), [("kill", 100, signal.SIGTERM),
-                                             ("kill", 100, signal.SIGKILL)])
+                                             ("kill", 100, sah.SIG_FORCE)])
         self.assertEqual(list(self.fake.procs.values()), ["second"])
 
     def test_target_closed_while_waiting_aborts(self):
@@ -580,7 +587,7 @@ class AddTests(Base):
     def test_add_id_collision(self):
         fixed = sah.datetime.datetime(2026, 11, 11, 12, 0, 0, tzinfo=sah.datetime.timezone.utc)
         self.helper.now = lambda: fixed
-        os.makedirs(os.path.join(self.caches, "com.spotify.client-a20261111120000"))
+        os.makedirs(self.helper.cache_dir("a20261111120000"))
         self.helper.add_timeout = 0.1
         _, payload, _ = self.request("POST", "/add", {"openBrowser": False})
         self.assertEqual(payload["profile"], "a20261111120000-2")
@@ -615,10 +622,12 @@ class RemoveTests(Base):
         status, payload, _ = self.request("POST", "/remove", {"profile": "second"})
         self.assertEqual((status, payload), (200, {"ok": True}))
         self.assertFalse(os.path.exists(os.path.join(self.appsupport, "Spotify-second")))
-        self.assertFalse(os.path.exists(os.path.join(self.caches, "com.spotify.client-second")))
-        self.assertEqual(sorted(os.listdir(self.trash)),
-                         ["Spotify-second-20261111-131415",
-                          "com.spotify.client-second-20261111-131415"])
+        self.assertFalse(os.path.exists(self.helper.cache_dir("second")))
+        entries = sorted(os.listdir(self.trash))
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0], "Spotify-second-20261111-131415")
+        self.assertTrue(entries[1].startswith(
+            self.cache_name("second") + "-20261111-131415"))
         self.assertEqual(read(os.path.join(self.trash, "Spotify-second-20261111-131415", "prefs")),
                          SECOND_PREFS)
         with open(os.path.join(self.ma_dir, "profiles.json")) as fh:
@@ -788,6 +797,7 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(sah.parse_ps_output(out), [
             (100, "default"), (200, "second"), (201, "default"), (204, "a20261111120000")])
 
+    @unittest.skipIf(sah.WINDOWS, "macOS launch path")
     def test_launch_command(self):
         with mock.patch.object(sah.subprocess, "run") as run:
             sah.launch_spotify("default")
@@ -796,11 +806,62 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[1][0][0], ["open", "-n", "-a", "/Applications/Spotify.app",
                                                        "--args", "--mu=second"])
 
+    @unittest.skipIf(sah.WINDOWS, "macOS process list")
     def test_ps_command(self):
         res = mock.Mock(stdout=b"  7 /Applications/Spotify.app/Contents/MacOS/Spotify --mu=x\n")
         with mock.patch.object(sah.subprocess, "run", return_value=res) as run:
             self.assertEqual(sah.list_spotify_processes(), [(7, "x")])
         self.assertEqual(run.call_args[0][0], ["ps", "-axww", "-o", "pid=,args="])
+
+    def test_parse_windows_processes(self):
+        payload = json.dumps([
+            {"ProcessId": 100, "CommandLine": "C:\\Users\\u\\AppData\\Roaming\\Spotify\\Spotify.exe"
+                                              " --remote-debugging-port=9229"},
+            {"ProcessId": 101, "CommandLine": "C:\\Users\\u\\AppData\\Roaming\\Spotify\\Spotify.exe"
+                                              " --type=renderer --mu=second"},
+            {"ProcessId": 200, "CommandLine": "C:\\Users\\u\\AppData\\Roaming\\Spotify\\Spotify.exe"
+                                              " --mu=second"},
+            {"ProcessId": 201, "CommandLine": '"C:\\Program Files\\Spotify\\Spotify.exe"'
+                                              " --mu=a20260101010101"},
+            {"ProcessId": 202, "CommandLine": "C:\\Users\\u\\AppData\\Roaming\\Spotify\\SpotifyX.exe"
+                                              " --mu=evil"},
+            {"ProcessId": 203, "CommandLine": "grep Spotify.exe --mu=x"},
+            {"ProcessId": 204},
+            {"ProcessId": "not-a-pid", "CommandLine": "C:\\Spotify\\Spotify.exe"},
+        ])
+        self.assertEqual(sah.parse_windows_process_output(payload),
+                         [(100, "default"), (200, "second"), (201, "a20260101010101")])
+        single = json.dumps({"ProcessId": 7, "CommandLine": "C:\\Spotify\\Spotify.exe --mu=x"})
+        self.assertEqual(sah.parse_windows_process_output(single), [(7, "x")])
+        self.assertEqual(sah.parse_windows_process_output(""), [])
+        self.assertEqual(sah.parse_windows_process_output("null"), [])
+        self.assertEqual(sah.parse_windows_process_output("not json"), [])
+
+    @unittest.skipUnless(sah.WINDOWS, "Windows process list")
+    def test_launch_command_windows(self):
+        exe = "C:\\Users\\u\\AppData\\Roaming\\Spotify\\Spotify.exe"
+        sah._process_cache.update(at=None, value=[])
+        with mock.patch.object(sah, "spotify_binary", return_value=exe), \
+                mock.patch.object(sah.subprocess, "Popen") as popen:
+            sah.launch_spotify("default")
+            sah.launch_spotify("second")
+        self.assertEqual(popen.call_args_list[0][0][0], [exe])
+        self.assertEqual(popen.call_args_list[1][0][0], [exe, "--mu=second"])
+
+    @unittest.skipUnless(sah.WINDOWS, "PowerShell process list")
+    def test_windows_process_list_is_cached(self):
+        payload = json.dumps([{"ProcessId": 7,
+                               "CommandLine": "C:\\Spotify\\Spotify.exe --mu=x"}]).encode()
+        sah._process_cache.update(at=None, value=[])
+        try:
+            with mock.patch.object(sah.subprocess, "run",
+                                   return_value=mock.Mock(stdout=payload)) as run:
+                self.assertEqual(sah.list_spotify_processes(), [(7, "x")])
+                self.assertEqual(sah.list_spotify_processes(), [(7, "x")])
+            self.assertEqual(run.call_count, 1)
+            self.assertIn("Get-CimInstance Win32_Process", run.call_args[0][0][-1])
+        finally:
+            sah._process_cache.update(at=None, value=[])
 
     def test_canonical_username_only(self):
         self.assertEqual(sah.canonical_username_from_bytes(DEFAULT_PREFS), "alice")
@@ -892,7 +953,8 @@ class IdleTests(Base):
             server.server_close()
 
     def test_idle_env(self):
-        self.assertEqual(sah.idle_from_env(), 60.0)
+        expected = sah.DEFAULT_IDLE_WINDOWS if sah.WINDOWS else sah.DEFAULT_IDLE
+        self.assertEqual(sah.idle_from_env(), expected)
         os.environ["SPOTIFY_HELPER_IDLE"] = "5"
         self.assertEqual(sah.idle_from_env(), 5.0)
         os.environ["SPOTIFY_HELPER_IDLE"] = "0"
@@ -902,6 +964,7 @@ class IdleTests(Base):
         server.server_close()
 
 
+@unittest.skipIf(sah.WINDOWS, "launchd socket activation is macOS only")
 class SocketActivationTests(unittest.TestCase):
     def setUp(self):
         self._env = os.environ.pop("SPOTIFY_HELPER_NO_LAUNCHD", None)
@@ -1006,9 +1069,11 @@ class SubprocessSmokeTest(unittest.TestCase):
                     proc.wait(10)
                 proc.stdout.close()
                 proc.stderr.close()
-            self.assertEqual(stat.S_IMODE(os.stat(ma).st_mode), 0o700)
+            if not sah.WINDOWS:  # Windows has no POSIX modes
+                self.assertEqual(stat.S_IMODE(os.stat(ma).st_mode), 0o700)
             logdata = read(os.path.join(ma, "helper.log"))
-            self.assertIn(b"own bind, no launchd socket", logdata)
+            self.assertIn(b"own bind, no launchd socket" if not sah.WINDOWS
+                          else b"own bind, no socket activation on Windows", logdata)
             self.assertIn(b"idle for", logdata)
             for secret in (b"SECRETBLOB", b"SECRETCRED"):
                 self.assertNotIn(secret, logdata)

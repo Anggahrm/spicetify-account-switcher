@@ -13,11 +13,30 @@
   window.__mswAccountSwitcherLoaded = true;
 
   // Nur für Tests überschreibbar (Harness setzt window.__MSW_HELPER_URL__ vor dem Laden).
-  const HELPER_INSTALL_CMD = "curl -fsSL https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.sh | bash";
+  function isWindowsClient() {
+    try {
+      if (/windows|win32/i.test(navigator.userAgent)) return true;
+      const data = window.Spicetify && Spicetify.Platform && Spicetify.Platform.PlatformData;
+      const os = data && data.operating_system;
+      if (os) return /win/i.test(String(os));
+    } catch (_) {}
+    return false;
+  }
+  const IS_WINDOWS = isWindowsClient();
+  const RAW = "https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main";
+  const HELPER_INSTALL_CMD = IS_WINDOWS
+    ? 'powershell -ExecutionPolicy Bypass -Command "irm ' + RAW + '/install-helper.ps1 | iex"'
+    : "curl -fsSL " + RAW + "/install-helper.sh | bash";
+  const HELPER_INSTALL_WHERE = IS_WINDOWS
+    ? "PowerShell öffnen (Startmenü → PowerShell), Befehl einfügen, Enter drücken:"
+    : "Terminal öffnen (Programme › Dienstprogramme), Befehl einfügen, Enter drücken:";
+  const HELPER_INSTALL_SCRIPT = IS_WINDOWS ? "install.ps1" : "install.sh";
+  const HELPER_INSTALL_DOC = "Anleitung (" + HELPER_INSTALL_SCRIPT + ")";
   const HELPER = String(window.__MSW_HELPER_URL__ || "http://127.0.0.1:48655").replace(/\/+$/, "");
-  // Der Hilfsdienst ist socket-aktiviert: Nach ~60 s Leerlauf beendet er sich, die nächste Anfrage startet
-  // Python neu. Darum großzügiges Timeout, solange seit einer Weile keine Antwort kam, danach kürzer.
-  const TIMEOUT_COLD_MS = 5000;
+  // Unter macOS ist der Hilfsdienst socket-aktiviert: Nach ~60 s Leerlauf beendet er sich, die nächste
+  // Anfrage startet Python neu. Darum großzügiges Timeout, solange seit einer Weile keine Antwort kam,
+  // danach kürzer. Unter Windows läuft er dauerhaft (kein Start auf Zuruf), kurze Timeouts genügen.
+  const TIMEOUT_COLD_MS = IS_WINDOWS ? 3000 : 5000;
   const TIMEOUT_WARM_MS = 3000;
   const WARM_WINDOW_MS = 45000;
   const REGISTER_RETRIES = 5;
@@ -411,7 +430,7 @@
       const strong = document.createElement("strong");
       strong.textContent = "Hilfsdienst läuft nicht – einmalige Einrichtung";
       const txt = document.createElement("span");
-      txt.textContent = "Terminal öffnen (Programme › Dienstprogramme), Befehl einfügen, Enter drücken:";
+      txt.textContent = HELPER_INSTALL_WHERE;
       const code = el("code", "cmd");
       code.textContent = HELPER_INSTALL_CMD;
       const copy = el("button", "copy", { type: "button", "data-msw-focus": "", role: "menuitem", tabindex: "-1" });
@@ -436,7 +455,7 @@
       link.href = "https://github.com/JustNotesa/spicetify-account-switcher#installation";
       link.target = "_blank";
       link.rel = "noopener";
-      link.textContent = "Anleitung (install.sh)";
+      link.textContent = HELPER_INSTALL_DOC;
       hint.append(strong, txt, code, copy, link);
       menu.appendChild(hint);
     } else if (!res.ok) {
@@ -586,7 +605,7 @@
   }
 
   function errorText(res, prefix) {
-    if (res.unreachable) return "Hilfsdienst nicht erreichbar – install.sh ausführen.";
+    if (res.unreachable) return ("Hilfsdienst nicht erreichbar – " + HELPER_INSTALL_SCRIPT + " ausführen.");
     const msg = res.data && res.data.error;
     return prefix + (msg ? ": " + msg : " (HTTP " + res.status + ")");
   }

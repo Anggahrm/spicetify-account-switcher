@@ -78,3 +78,33 @@ Nur ein Wechsel/Hinzufügen gleichzeitig → sonst 409. Fehler: `{"ok":false,"er
 - `/remove` von `default` → 409. Zeitstempel im Papierkorb-Namen: UTC `YYYYMMDD-HHMMSS` (bei Kollision `-2`, `-3` …).
 - SIGTERM/SIGKILL nur an PIDs, die beim Wechsel-Start als Haupt-PID des alten Profils gesehen wurden und es beim
   Signal noch sind (Schutz vor PID-Wiederverwendung). DRYRUN: kein Start/Signal/Browser, nur Log.
+
+
+## Plattform-Unterschiede: Windows
+
+Unverändert gegenüber macOS: die HTTP-API (Port 48655, CORS, Endpunkte), `profiles.json`, die
+prefs-Auswertung (`autologin.canonical_username`, Fensterzeilen), die `/register`-Zuordnung und der
+Ablauf eines Wechsels (Start des Ziels -> warten auf `/register` -> alte Instanz beenden).
+
+| Thema | macOS | Windows |
+|---|---|---|
+| Start des Helpers | launchd-Socket-Aktivierung, Exit nach 60 s Leerlauf | dauerhaft im Hintergrund (`pythonw.exe`), Start durch `install.ps1` und den `Run`-Schlüssel; Leerlauf-Exit aus (`SPOTIFY_HELPER_IDLE=0`) |
+| Doppelstart | launchd startet nur einmal | zweite Instanz scheitert am belegten Port und beendet sich (kein `SO_REUSEADDR`) |
+| Datenordner | `~/Library/Application Support/Spotify[-<id>]` | `%APPDATA%\Spotify[-<id>]` |
+| Cache | `~/Library/Caches/com.spotify.client[-<id>]` | `%LOCALAPPDATA%\Spotify[-<id>]` |
+| Daten des Helpers | `~/Library/Application Support/spotify-multiaccount` | `%APPDATA%\spotify-multiaccount` |
+| Spotify starten | `open -n -a /Applications/Spotify.app [--args --mu=<id>]` | `Spotify.exe [--mu=<id>]`, Pfad aus `SPOTIFY_EXE`, `%APPDATA%\Spotify`, Registry-`InstallLocation`, `PATH` |
+| Laufende Instanzen | `ps -axww -o pid=,args=` | `Get-CimInstance Win32_Process` (nur `Spotify.exe`), Ergebnis 1,5 s gecacht, Kindprozesse mit `--type=` ignoriert |
+| Beenden | `SIGTERM`, nach 8 s `SIGKILL` | `WM_CLOSE` an alle Fenster der PID, nach 8 s `TerminateProcess` |
+| „Papierkorb“ | `~/.Trash` (bzw. `SPOTIFY_TRASH`) | Recycle Bin via `SHFileOperationW` (`FOF_ALLOWUNDO`); `SPOTIFY_TRASH` erzwingt stattdessen einen Ordner |
+| Fensterposition | `app.window.position.*` aus der prefs des Ziels | entfällt, die Windows-prefs enthalten diese Zeilen nicht |
+| Browser öffnen | `open <url>` | `os.startfile(<url>)` |
+| Dateirechte | Verzeichnisse 0700 | entfällt (Windows kennt keine POSIX-Modi) |
+
+Neue Umgebungsvariable: `SPOTIFY_EXE` (Pfad zu `Spotify.exe`, für Tests und ungewöhnliche
+Installationen). `SPOTIFY_APPSUPPORT`, `SPOTIFY_CACHES`, `SPOTIFY_MA_DIR`, `SPOTIFY_TRASH`,
+`SPOTIFY_HELPER_DRYRUN`, `SPOTIFY_HELPER_PORT`, `SPOTIFY_HELPER_OPEN_BROWSER` und
+`SPOTIFY_HELPER_IDLE` gelten unverändert.
+
+Installation unter Windows: `install.ps1` (`-Apply`, `-HelperOnly`, `-NoAutostart`), Helper allein
+über `install-helper.ps1`, Entfernen über `uninstall.ps1` (`-Purge`, `-Apply`).

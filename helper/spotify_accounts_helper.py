@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local helper service for the Spotify multi-account switcher (macOS), v2.
+"""Local helper service for the Spotify multi-account switcher (macOS/Windows), v2.
 
 Binding spec: docs/ARCHITECTURE.md.
 
@@ -11,20 +11,29 @@ old instance. ``autologin.*`` values are never read, copied or written - the
 only exception is reading ``autologin.canonical_username`` to map a profile to
 an account.
 
-Python 3.9 standard library only. Listens on 127.0.0.1 only. Normally started
-by launchd via socket activation (``Sockets`` -> ``Listeners``) and exits by
-itself after ``SPOTIFY_HELPER_IDLE`` seconds without requests and without a
-running switch. Without launchd it binds the port itself.
+Python 3.9 standard library only. Listens on 127.0.0.1 only.
+
+On macOS it is normally started by launchd via socket activation (``Sockets``
+-> ``Listeners``) and exits by itself after ``SPOTIFY_HELPER_IDLE`` seconds
+without requests and without a running switch. Without launchd it binds the
+port itself.
+
+On Windows there is no socket activation: the helper runs as a small resident
+process (``pythonw.exe``, started by ``install.ps1`` and by the ``Run`` key at
+login), so it must not exit while idle. A second copy exits immediately
+because the port is already bound. ``--mu`` profiles live in
+``%APPDATA%\\Spotify-<id>`` with the cache in ``%LOCALAPPDATA%\\Spotify-<id>``.
 
 Environment variables (mainly for tests):
-  SPOTIFY_APPSUPPORT          instead of ~/Library/Application Support
-  SPOTIFY_CACHES              instead of ~/Library/Caches
+  SPOTIFY_APPSUPPORT          instead of ~/Library/Application Support (%APPDATA%)
+  SPOTIFY_CACHES              instead of ~/Library/Caches (%LOCALAPPDATA%)
   SPOTIFY_MA_DIR              data directory of this helper
-  SPOTIFY_TRASH               instead of ~/.Trash
+  SPOTIFY_TRASH               instead of ~/.Trash ("" = Recycle Bin on Windows)
+  SPOTIFY_EXE                 instead of the discovered Spotify.exe (Windows)
   SPOTIFY_HELPER_DRYRUN=1     never start/terminate Spotify or open a browser, only log
   SPOTIFY_HELPER_PORT         TCP port when binding itself (default 48655)
   SPOTIFY_HELPER_OPEN_BROWSER=0  never open the browser on /add
-  SPOTIFY_HELPER_IDLE=<s>     idle exit after <s> seconds (default 60, 0 = never)
+  SPOTIFY_HELPER_IDLE=<s>     idle exit after <s> seconds (default 60, 0 on Windows)
   SPOTIFY_HELPER_NO_LAUNCHD=1 do not try launchd socket activation
 """
 
@@ -37,6 +46,7 @@ import logging
 import logging.handlers
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -52,12 +62,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 VERSION = "2.0.0"
 DEFAULT_PORT = 48655
 DEFAULT_IDLE = 60.0
+DEFAULT_IDLE_WINDOWS = 0.0      # nothing restarts the helper on Windows: stay resident
 LAUNCHD_SOCKET_NAME = "Listeners"
 ALLOWED_ORIGIN = "https://xpui.app.spotify.com"
 SPOTIFY_APP = "/Applications/Spotify.app"
 SPOTIFY_BINARY = "/Applications/Spotify.app/Contents/MacOS/Spotify"
 DEFAULT_PROFILE = "default"
 MAX_BODY = 64 * 1024
+
+WINDOWS = sys.platform == "win32"
+# `signal.SIGKILL` does not exist on Windows; the helper only needs to tell
+# "ask nicely" from "force" apart, so the force step uses a platform token.
+SIG_TERM = signal.SIGTERM
+SIG_FORCE = getattr(signal, "SIGKILL", "SIGFORCE")
+CREATE_NO_WINDOW = 0x08000000 if WINDOWS else 0
+PROCESS_CACHE_TTL = 1.5         # Windows process list (PowerShell) is cached, ~0.45 s per call
 
 SWITCH_TIMEOUT = 20.0       # wait for /register of the target on /switch
 ADD_TIMEOUT = 600.0         # wait for /register of the new profile on /add
@@ -271,7 +290,81 @@ def parse_ps_output(text):
     return result
 
 
+def _windows_argv(args):
+    """Split a Windows command line, keeping paths with spaces in one token."""
+    try:
+        parts = shlex.split(args, posix=False)
+    except ValueError:
+        parts = args.split()
+    return [p[1:-1] if len(p) > 1 and p[0] == p[-1] == '"' else p for p in parts]
+
+
+def parse_windows_process_output(text):
+    """Parse `Get-CimInstance Win32_Process | ConvertTo-Json` output -> list of
+    (pid, profile) for Spotify main processes. Renderer/GPU/utility children
+    (--type=...) are skipped; --mu=<id> -> <id>, else 'default'."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        log.warning("process list unreadable: %s", exc)
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return []
+    result = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        args = entry.get("CommandLine") or ""
+        if "--type=" in args:
+            continue
+        argv = _windows_argv(args)
+        if not argv or not argv[0].lower().endswith("spotify.exe"):
+            continue
+        try:
+            pid = int(entry.get("ProcessId"))
+        except (TypeError, ValueError):
+            continue
+        profile = DEFAULT_PROFILE
+        for token in argv[1:]:
+            if token.startswith("--mu="):
+                profile = token[len("--mu="):]
+        result.append((pid, profile))
+    return result
+
+
+_process_cache = {"at": None, "value": []}
+
+
+def list_spotify_processes_windows():
+    """-> list of (pid, profile). Cached for PROCESS_CACHE_TTL because every
+    call spawns PowerShell (~0.45 s)."""
+    cached_at = _process_cache["at"]
+    if cached_at is not None and time.monotonic() - cached_at < PROCESS_CACHE_TTL:
+        return list(_process_cache["value"])
+    script = ("$ErrorActionPreference='SilentlyContinue';"
+              "Get-CimInstance Win32_Process -Filter \"Name='Spotify.exe'\" |"
+              " Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, check=False, timeout=20,
+                             creationflags=CREATE_NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("process list failed: %s", exc)
+        return []
+    value = parse_windows_process_output(out.decode("utf-8", errors="replace"))
+    _process_cache["at"] = time.monotonic()
+    _process_cache["value"] = value
+    return list(value)
+
+
 def list_spotify_processes():
+    if WINDOWS:
+        return list_spotify_processes_windows()
     try:
         out = subprocess.run(["ps", "-axww", "-o", "pid=,args="], capture_output=True,
                              check=False, timeout=10).stdout
@@ -281,7 +374,56 @@ def list_spotify_processes():
     return parse_ps_output(out.decode("utf-8", errors="replace"))
 
 
+def spotify_exe_from_registry():
+    """Install location of the classic per-user Spotify install, or None."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    keys = ((winreg.HKEY_CURRENT_USER,
+             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Spotify"),
+            (winreg.HKEY_LOCAL_MACHINE,
+             r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Spotify"))
+    for hive, key in keys:
+        try:
+            with winreg.OpenKey(hive, key) as handle:
+                location, _ = winreg.QueryValueEx(handle, "InstallLocation")
+        except OSError:
+            continue
+        exe = os.path.join(str(location), "Spotify.exe")
+        if os.path.isfile(exe):
+            return exe
+    return None
+
+
+def spotify_binary():
+    """Path of Spotify.exe on this Windows machine."""
+    override = os.environ.get("SPOTIFY_EXE")
+    if override:
+        return override
+    candidates = []
+    roaming = os.environ.get("APPDATA")
+    if roaming:
+        candidates.append(os.path.join(roaming, "Spotify", "Spotify.exe"))
+    candidates.append(spotify_exe_from_registry())
+    found = shutil.which("Spotify.exe")
+    candidates.append(found)
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    raise OSError("Spotify.exe not found (set SPOTIFY_EXE to its path)")
+
+
 def launch_spotify(profile):
+    if WINDOWS:
+        exe = spotify_binary()
+        cmd = [exe]
+        if profile != DEFAULT_PROFILE:
+            cmd.append("--mu=" + profile)
+        log.info("starting Spotify profile %r: %s", profile, " ".join(cmd))
+        subprocess.Popen(cmd, cwd=os.path.dirname(exe) or None, close_fds=True,
+                         creationflags=CREATE_NO_WINDOW)
+        return
     cmd = ["open", "-n", "-a", SPOTIFY_APP]
     if profile != DEFAULT_PROFILE:
         cmd += ["--args", "--mu=" + profile]
@@ -289,12 +431,84 @@ def launch_spotify(profile):
     subprocess.run(cmd, capture_output=True, check=False, timeout=30)
 
 
+def _close_windows_of(pid):
+    """Ask every top-level window of `pid` to close (the Windows equivalent of
+    SIGTERM). Returns the number of windows that were asked."""
+    import ctypes.wintypes as wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    WM_CLOSE = 0x0010
+    posted = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def callback(hwnd, _lparam):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid:
+            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+            posted.append(hwnd)
+        return True
+
+    user32.EnumWindows(callback, 0)
+    return len(posted)
+
+
+def _terminate_process(pid):
+    """Unconditional TerminateProcess (the Windows equivalent of SIGKILL)."""
+    import ctypes.wintypes as wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    PROCESS_TERMINATE = 0x0001
+    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+    if not handle:
+        err = ctypes.get_last_error()
+        raise ProcessLookupError(pid) if err == 87 else OSError(err, "OpenProcess failed")
+    try:
+        if not kernel32.TerminateProcess(handle, 1):
+            raise OSError(ctypes.get_last_error(), "TerminateProcess failed")
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def kill_pid(pid, sig):
-    os.kill(pid, sig)
+    if not WINDOWS:
+        os.kill(pid, sig)
+        return
+    if sig == SIG_FORCE:
+        _terminate_process(pid)
+        return
+    if not _close_windows_of(pid):
+        log.info("pid %s has no window to close, will force-terminate later", pid)
+
+
+def move_to_recycle_bin(path):
+    """Move a file/folder to the Windows Recycle Bin (undoable)."""
+    import ctypes.wintypes as wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT),
+                    ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                    ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p),
+                    ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+    FO_DELETE = 3
+    FOF_SILENT = 0x0004
+    FOF_NOCONFIRMATION = 0x0010
+    FOF_ALLOWUNDO = 0x0040
+    FOF_NOERRORUI = 0x0400
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    operation = SHFILEOPSTRUCTW(None, FO_DELETE, os.path.abspath(path) + "\0", None,
+                                FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
+                                False, None, None)
+    rc = shell32.SHFileOperationW(ctypes.byref(operation))
+    if rc != 0 or operation.fAnyOperationsAborted:
+        raise OSError(rc, "could not move %s to the Recycle Bin" % path)
 
 
 def open_browser(url):
     log.info("opening default browser: %s", url)
+    if WINDOWS:
+        os.startfile(url)
+        return
     subprocess.run(["open", url], capture_output=True, check=False, timeout=30)
 
 
@@ -345,12 +559,22 @@ class Helper:
     @classmethod
     def from_env(cls):
         home = os.path.expanduser("~")
-        appsupport = os.environ.get("SPOTIFY_APPSUPPORT") or os.path.join(
-            home, "Library", "Application Support")
-        caches = os.environ.get("SPOTIFY_CACHES") or os.path.join(home, "Library", "Caches")
-        ma_dir = os.environ.get("SPOTIFY_MA_DIR") or os.path.join(
-            home, "Library", "Application Support", "spotify-multiaccount")
-        trash = os.environ.get("SPOTIFY_TRASH") or os.path.join(home, ".Trash")
+        if WINDOWS:
+            roaming = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+            local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+            appsupport = os.environ.get("SPOTIFY_APPSUPPORT") or roaming
+            caches = os.environ.get("SPOTIFY_CACHES") or local
+            ma_dir = os.environ.get("SPOTIFY_MA_DIR") or os.path.join(
+                roaming, "spotify-multiaccount")
+            # "" means: use the Recycle Bin instead of a helper owned folder
+            trash = os.environ.get("SPOTIFY_TRASH") or ""
+        else:
+            appsupport = os.environ.get("SPOTIFY_APPSUPPORT") or os.path.join(
+                home, "Library", "Application Support")
+            caches = os.environ.get("SPOTIFY_CACHES") or os.path.join(home, "Library", "Caches")
+            ma_dir = os.environ.get("SPOTIFY_MA_DIR") or os.path.join(
+                home, "Library", "Application Support", "spotify-multiaccount")
+            trash = os.environ.get("SPOTIFY_TRASH") or os.path.join(home, ".Trash")
         dryrun = os.environ.get("SPOTIFY_HELPER_DRYRUN") == "1"
         browser = os.environ.get("SPOTIFY_HELPER_OPEN_BROWSER", "1") != "0"
         return cls(appsupport, caches, ma_dir, trash, dryrun, browser)
@@ -359,7 +583,8 @@ class Helper:
 
     def ensure_dirs(self):
         os.makedirs(self.ma_dir, mode=0o700, exist_ok=True)
-        os.chmod(self.ma_dir, 0o700)
+        if not WINDOWS:
+            os.chmod(self.ma_dir, 0o700)
 
     def profile_dir(self, profile):
         if profile == DEFAULT_PROFILE:
@@ -367,6 +592,9 @@ class Helper:
         return os.path.join(self.appsupport, "Spotify-" + profile)
 
     def cache_dir(self, profile):
+        if WINDOWS:
+            name = "Spotify" if profile == DEFAULT_PROFILE else "Spotify-" + profile
+            return os.path.join(self.caches, name)
         if profile == DEFAULT_PROFILE:
             return os.path.join(self.caches, "com.spotify.client")
         return os.path.join(self.caches, "com.spotify.client-" + profile)
@@ -553,6 +781,12 @@ class Helper:
     def move_to_trash(self, path):
         if not os.path.lexists(path):
             return None
+        if not self.trash_dir:
+            if not WINDOWS:
+                raise OSError("no trash directory configured")
+            move_to_recycle_bin(path)
+            log.info("moved %s to the Recycle Bin", path)
+            return None
         os.makedirs(self.trash_dir, mode=0o700, exist_ok=True)
         dest = self._trash_target(os.path.basename(path))
         try:
@@ -640,9 +874,10 @@ class Helper:
         return set(self.running().get(profile, []))
 
     def terminate(self, profile, pids):
-        """SIGTERM the given main PIDs of `profile`, SIGKILL after term_timeout.
-        A PID is only signalled while it is still a Spotify main process of
-        that profile (protects against PID reuse)."""
+        """Ask the given main PIDs of `profile` to quit (SIGTERM on macOS,
+        WM_CLOSE on Windows) and force them after term_timeout. A PID is only
+        signalled while it is still a Spotify main process of that profile
+        (protects against PID reuse)."""
         targets = [p for p in pids if p in self._main_pids_of(profile)]
         if not targets:
             log.info("old instance %r already gone", profile)
@@ -652,7 +887,7 @@ class Helper:
             return
         log.info("terminating old instance %r (pids %s)", profile, targets)
         for pid in targets:
-            self._signal(pid, signal.SIGTERM)
+            self._signal(pid, SIG_TERM)
         deadline = time.monotonic() + self.term_timeout
         while True:
             alive = [p for p in targets if p in self._main_pids_of(profile)]
@@ -662,10 +897,10 @@ class Helper:
             if time.monotonic() >= deadline:
                 break
             time.sleep(min(0.25, self.poll_interval))
-        log.warning("old instance %r still alive after %.0f s, SIGKILL %s",
+        log.warning("old instance %r still alive after %.0f s, force kill %s",
                     profile, self.term_timeout, alive)
         for pid in alive:
-            self._signal(pid, signal.SIGKILL)
+            self._signal(pid, SIG_FORCE)
 
     def _signal(self, pid, sig):
         try:
@@ -673,7 +908,7 @@ class Helper:
         except ProcessLookupError:
             pass
         except OSError as exc:
-            log.warning("kill %s %s failed: %s", sig.name, pid, exc)
+            log.warning("kill %s %s failed: %s", getattr(sig, "name", sig), pid, exc)
 
     def _wait_ready(self, job, timeout):
         """Wait for /register of job.target. Gives up early if the target
@@ -975,7 +1210,9 @@ class Handler(BaseHTTPRequestHandler):
 
 class HelperServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # SO_REUSEADDR means "steal the port" on Windows, so a second helper must
+    # fail to bind instead of silently sharing 48655.
+    allow_reuse_address = not WINDOWS
 
     def __init__(self, helper, port=DEFAULT_PORT, sock=None, idle_timeout=0):
         self.helper = helper
@@ -1077,6 +1314,8 @@ def launchd_activate_socket(name=LAUNCHD_SOCKET_NAME):
 
 def obtain_listen_socket():
     """-> (socket or None, description). None means: bind yourself."""
+    if WINDOWS:
+        return None, "no socket activation on Windows"
     if os.environ.get("SPOTIFY_HELPER_NO_LAUNCHD") == "1":
         return None, "SPOTIFY_HELPER_NO_LAUNCHD=1"
     try:
@@ -1107,13 +1346,14 @@ def setup_logging(ma_dir, also_stderr=False):
 
 
 def idle_from_env():
+    default = DEFAULT_IDLE_WINDOWS if WINDOWS else DEFAULT_IDLE
     raw = os.environ.get("SPOTIFY_HELPER_IDLE")
     if raw is None or raw == "":
-        return DEFAULT_IDLE
+        return default
     try:
         return max(0.0, float(raw))
     except ValueError:
-        return DEFAULT_IDLE
+        return default
 
 
 def make_server(helper=None, port=None, sock=None, idle_timeout=0):
@@ -1125,12 +1365,22 @@ def make_server(helper=None, port=None, sock=None, idle_timeout=0):
 
 
 def main():
-    os.umask(0o077)
+    if not WINDOWS:
+        os.umask(0o077)
     helper = Helper.from_env()
     helper.ensure_dirs()
     setup_logging(helper.ma_dir)
     sock, source = obtain_listen_socket()
-    server = make_server(helper, sock=sock, idle_timeout=idle_from_env())
+    try:
+        server = make_server(helper, sock=sock, idle_timeout=idle_from_env())
+    except OSError as exc:
+        # Windows: the login autostart and a manual start must not fight over
+        # the port - the second copy simply stops.
+        if WINDOWS and exc.errno in (errno.EADDRINUSE,
+                                     getattr(errno, "WSAEADDRINUSE", 10048)):
+            log.info("helper already listening on 127.0.0.1, exiting")
+            return
+        raise
     log.info("helper %s listening on %s:%d via %s (dryrun=%s, idle=%ss, profiles=%s)",
              VERSION, server.server_address[0], server.server_address[1],
              source if sock is not None else "own bind, " + source, helper.dryrun,

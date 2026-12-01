@@ -1,7 +1,7 @@
 # Spicetify Account Switcher
 
-A simple multi-account switcher button for the Spotify desktop app on **macOS** – built as a
-[Spicetify](https://spicetify.app) extension plus a tiny on-demand helper.
+A simple multi-account switcher button for the Spotify desktop app on **macOS and Windows** – built
+as a [Spicetify](https://spicetify.app) extension plus a tiny on-demand helper.
 
 ![Account switcher menu](docs/preview.png)
 
@@ -22,15 +22,19 @@ The UI is in German.
 ## How it works
 
 Spotify can run with `--mu=<id>`, which gives each instance its own data folder
-(`~/Library/Application Support/Spotify-<id>`) including its own saved login. The extension
-cannot start another Spotify by itself, so a small Python helper (standard library only) does it.
-It is **socket-activated by launchd**: nothing runs in the background – macOS starts the helper on
-the first click and it exits again after 60 s idle. It only listens on `127.0.0.1:48655` and only
+(`~/Library/Application Support/Spotify-<id>` on macOS, `%APPDATA%\Spotify-<id>` on Windows)
+including its own saved login. The extension cannot start another Spotify by itself, so a small
+Python helper (standard library only) does it. It is **socket-activated by launchd** on macOS:
+nothing runs in the background – macOS starts the helper on the first click and it exits again after
+60 s idle. On **Windows** there is no socket activation, so the helper stays resident (a few MB, no
+polling) and is started at login. In both cases it only listens on `127.0.0.1:48655` and only
 accepts requests from Spotify's UI.
 
 The helper never reads or copies Spotify login data. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Installation
+
+### macOS
 
 Requirements: macOS, Spotify desktop app in `/Applications`, [Spicetify](https://spicetify.app/docs/getting-started).
 
@@ -42,16 +46,56 @@ cd spicetify-account-switcher
 
 `--apply` runs `spicetify apply` (Spotify restarts once).
 
-**Installed the extension from the Spicetify Marketplace?** You still need the helper once.
-Open Terminal (Applications › Utilities), paste this line and press Enter – the switcher menu in
-Spotify shows the same line with a copy button:
+### Windows
+
+Requirements: Windows 10/11, Spotify desktop app (the classic per-user install in
+`%APPDATA%\Spotify`), [Spicetify](https://spicetify.app/docs/getting-started), Python 3.9 or newer
+(silent `pythonw.exe`; `py -3` or `python` must be on `PATH`).
+
+```powershell
+git clone https://github.com/JustNotesa/spicetify-account-switcher.git
+cd spicetify-account-switcher
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Apply
+```
+
+`-Apply` runs `spicetify apply` (Spotify restarts once). The installer
+
+- copies the helper to `%APPDATA%\spotify-multiaccount\bin` and starts it,
+- registers it in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` so it is available after a
+  reboot (`-NoAutostart` skips that; the menu then shows a command to start it by hand),
+- copies the extension to Spicetify's `Extensions` folder and adds it to `config-xpui.ini`.
+
+Notes for Windows:
+
+- Only the per-user installer (`%APPDATA%\Spotify`) is supported; the Microsoft Store build cannot
+  be started with `--mu`.
+- Window position/size are not carried over on Windows, because Spotify does not keep
+  `app.window.position.*` in its `prefs` there.
+- Removing an account sends its folders to the **Recycle Bin**.
+
+### Installed the extension from the Spicetify Marketplace?
+
+You still need the helper once. macOS – open Terminal (Applications › Utilities), paste this line
+and press Enter:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.sh | bash
 ```
 
-It only downloads and registers the helper (no Spicetify changes). Remove it again with
-`... install-helper.sh | bash -s -- --uninstall`.
+Windows – open PowerShell and paste this line (or copy the command shown in the switcher menu):
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.ps1 | iex"
+```
+
+Both only download and register the helper (no Spicetify changes). Remove it again with
+`... install-helper.sh | bash -s -- --uninstall` on macOS, or
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JustNotesa/spicetify-account-switcher/main/install-helper.ps1))) -Uninstall
+```
+
+on Windows.
 
 ### First use
 
@@ -62,8 +106,13 @@ It only downloads and registers the helper (no Spicetify changes). Remove it aga
 ## Uninstall
 
 ```bash
-./uninstall.sh            # removes helper, LaunchAgent and extension, keeps your profiles
+./uninstall.sh            # macOS: removes helper, LaunchAgent and extension, keeps your profiles
 ./uninstall.sh --purge    # also removes the helper's own data (profile list, logs)
+```
+
+```powershell
+.\uninstall.ps1           # Windows: removes helper, Run entry and extension, keeps your profiles
+.\uninstall.ps1 -Purge    # also removes %APPDATA%\spotify-multiaccount
 ```
 
 Spotify profile folders (`Spotify-<id>`) are never touched by the uninstaller.
@@ -75,13 +124,16 @@ cd helper && python3 -m unittest -v test_helper    # helper (fake profiles, noth
 node extension/test/run-tests.js                     # extension, headless Chromium (needs Playwright)
 ```
 
+The helper tests also run on Windows (`python -m unittest -v test_helper`); the macOS-only cases
+(launchd socket activation, `open -n -a`, `ps` parsing) are skipped there.
+
 ## Deutsch (kurz)
 
 Ein Knopf oben in Spotify zum Kontowechsel. Jedes Konto hat ein eigenes Spotify-Profil und bleibt
 angemeldet. Ein Klick startet das andere Profil an derselben Stelle und schließt danach das alte.
 „Konto hinzufügen“ öffnet ein neues Spotify-Fenster und im Browser die Passwort-Anmeldung.
 Hinweis: kein nahtloser Wechsel im selben Fenster – jedes Konto läuft in einem eigenen Spotify-Fenster.
-Installation: `./install.sh --apply`.
+Installation: `./install.sh --apply` (macOS) bzw. `.\install.ps1 -Apply` (Windows).
 
 ## License
 
