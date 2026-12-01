@@ -76,10 +76,14 @@ cd spicetify-account-switcher
 
 `--apply` runs `spicetify apply` (Spotify restarts once).
 
-### Installed the extension from the Spicetify Marketplace?
+### Install from the Spicetify Marketplace
 
-You still need the helper once. Windows – open PowerShell and paste this line (or copy the command
-shown in the switcher menu):
+The extension is listed in the Spicetify Marketplace as **Account Switcher** – the card whose
+subtitle starts with “Multi-account switcher for Spotify on Windows and macOS (English UI)” (the
+original, macOS-only version by JustNotesa is a separate card). A Marketplace install brings the
+extension only, so you still need the helper once.
+
+Windows – open PowerShell and paste this line (or copy the command shown in the switcher menu):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Anggahrm/spicetify-account-switcher/main/install-helper.ps1 | iex"
